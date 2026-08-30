@@ -30,6 +30,24 @@ _ROOT_DIR = Path(__file__).resolve().parent
 _PATCH_BIN_RELPATH = Path('third_party/git/usr/bin/patch.exe')
 _CI_STAGE_TIMEOUT_EXIT_CODE = 2
 
+# Wall clock (monotonic) at the moment build.py is launched by the CI stage action.
+# The GitHub job hard-cancels at 6 hours; before reaching ninja the stage has already
+# spent time downloading/unzipping the checkpoint artifact (observed > 1h40m for a
+# 13 GiB zip). After ninja finishes we still need ~90+ minutes to 7z and upload the
+# next checkpoint. So ninja's budget must shrink by the time already consumed
+# instead of being a fixed 3.5h, otherwise the stage is killed mid-upload.
+_PROCESS_START_MONOTONIC = time.monotonic()
+_CI_JOB_BUDGET_SECONDS = 6 * 60 * 60          # GitHub hosted runner per-job limit
+_CI_POST_NINJA_RESERVE_SECONDS = 100 * 60     # 7z compression + artifact upload
+_CI_MIN_NINJA_SECONDS = 60 * 60               # always give ninja at least 1h
+
+
+def _ninja_timeout_seconds():
+    """Dynamic ninja time budget for the current CI stage."""
+    elapsed = time.monotonic() - _PROCESS_START_MONOTONIC
+    budget = _CI_JOB_BUDGET_SECONDS - _CI_POST_NINJA_RESERVE_SECONDS - elapsed
+    return max(_CI_MIN_NINJA_SECONDS, budget)
+
 
 def _get_vcvars_path(name='64'):
     """
@@ -359,8 +377,13 @@ def main():
 
     # Run ninja
     if args.ci:
+        ninja_timeout = _ninja_timeout_seconds()
+        print(
+            'CI stage: elapsed %.0fs before ninja, giving ninja %.0fs (%.1fh) budget'
+            % (time.monotonic() - _PROCESS_START_MONOTONIC, ninja_timeout,
+               ninja_timeout / 3600))
         try:
-            _run_build_process_timeout(*ninja_commandline, timeout=3.5*60*60)
+            _run_build_process_timeout(*ninja_commandline, timeout=ninja_timeout)
         except KeyboardInterrupt:
             sys.exit(_CI_STAGE_TIMEOUT_EXIT_CODE)
         # package
