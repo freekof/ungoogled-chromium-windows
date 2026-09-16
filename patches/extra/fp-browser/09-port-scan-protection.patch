@@ -35,7 +35,7 @@
 +      return;
 +    }
 +    const int port = url.EffectiveIntPort();
-+    if (fp_config::IsPrivateOrLocalHost(url.host_piece()) &&
++    if (fp_config::IsPrivateOrLocalHost(url.host()) &&
 +        !fp_config::IsAllowedPort(port) && delegate_) {
 +      delegate_->CancelWithError(
 +          net::ERR_BLOCKED_BY_CLIENT,
